@@ -1,0 +1,83 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create: if isOwner(uid)
+        && (
+          (!( "isAdmin" in request.resource.data) || request.resource.data.isAdmin == false) ||
+          (uid == "000.001" && request.resource.data.isAdmin == true)
+        );
+      allow update: if isOwner(uid)
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isAdmin']) ||
+          (!( "isAdmin" in resource.data) && request.resource.data.isAdmin == false) ||
+          request.resource.data.isAdmin == resource.data.isAdmin ||
+          (uid == "000.001" && request.resource.data.isAdmin == true)
+        );
+      allow delete: if isOwner(uid);
+    }
+
+    match /chats/{chatId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.members;
+
+      allow create: if signedIn()
+        && request.auth.uid in request.resource.data.members
+        && (
+          (request.resource.data.type == 'dm' && request.resource.data.members.size() == 2) ||
+          (request.resource.data.type == 'group' && request.resource.data.members.size() >= 2) ||
+          (request.resource.data.type == 'channel' && request.resource.data.members.size() >= 1)
+        );
+
+      allow update: if signedIn()
+        && request.auth.uid in resource.data.members
+        && request.resource.data.type == resource.data.type;
+
+      allow delete: if signedIn()
+        && request.auth.uid in resource.data.members
+        && (
+          resource.data.type == 'dm' ||
+          request.auth.uid == resource.data.ownerId
+        );
+
+      match /messages/{messageId} {
+        allow read: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.members;
+
+        allow create: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.members
+          && request.resource.data.senderId == request.auth.uid
+          && (
+            get(/databases/$(database)/documents/chats/$(chatId)).data.type != 'channel' ||
+            get(/databases/$(database)/documents/chats/$(chatId)).data.ownerId == request.auth.uid
+          );
+
+        allow update: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.members
+          && (
+            resource.data.senderId == request.auth.uid ||
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+          );
+        allow delete: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.members
+          && resource.data.senderId == request.auth.uid;
+      }
+
+      match /typing/{uid} {
+        allow read: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.members;
+        allow write: if signedIn()
+          && request.auth.uid == uid
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.members;
+      }
+    }
+  }
+}
